@@ -143,55 +143,15 @@ class SecureRandomGenerator:
 
 
 def test_generator():
-    """
-    Generator'ı test eder ve örnek çıktılar üretir.
-    """
-    print("=" * 60)
-    print("Kriptografik Rastgele Sayı Üretici - Test")
-    print("=" * 60)
+    seed = input("seed = ")
+    N = int(input("N = "))
     
-    # Generator oluştur
-    gen = SecureRandomGenerator()
+    gen = SecureRandomGenerator(seed=seed)
+    numbers = [gen.next_int(0, 1) for _ in range(N)]
     
-    print(f"\nSeed: {gen.seed[:50]}...")
-    print("\n1-100 arası 20 rastgele sayı:")
-    print("-" * 60)
-    numbers = [gen.next_int(1, 100) for _ in range(20)]
-    for i, num in enumerate(numbers, 1):
-        print(f"{num:3}", end="  ")
-        if i % 10 == 0:
-            print()
-    print("\n")
-    
-    print("0.0-1.0 arası 10 rastgele ondalıklı sayı:")
-    print("-" * 60)
-    for _ in range(10):
-        print(f"{gen.next_float():.6f}")
-    print()
-    
-    print("16 byte rastgele veri (hex formatında):")
-    print("-" * 60)
-    random_bytes = gen.next_bytes(16)
-    print(random_bytes.hex())
-    print()
-    
-    # İstatistiksel test - sayıların dağılımını kontrol et
-    print("İstatistiksel Test: 1000 sayının dağılımı (1-10 arası)")
-    print("-" * 60)
-    gen2 = SecureRandomGenerator()
-    distribution = {i: 0 for i in range(1, 11)}
-    for _ in range(1000):
-        num = gen2.next_int(1, 10)
-        distribution[num] += 1
-    
-    for num, count in distribution.items():
-        bar = "█" * (count // 5)
-        print(f"{num:2}: {count:4} {bar}")
-    
-    print("\n" + "=" * 60)
+    print(numbers)
 
 
 if __name__ == "__main__":
     test_generator()
-
 
