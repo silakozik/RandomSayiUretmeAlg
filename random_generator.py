@@ -10,8 +10,8 @@ import sys
 
 class SecureRandomGenerator:
     """
-    Güvenli rastgele sayı üretici sınıfı.
-    Seed (tohum) değerinden SHA-256 hash fonksiyonu kullanarak rastgele sayılar üretir.
+    Collatz Sanısı (3x+1) tabanlı rastgele sayı üretici sınıfı.
+    Başlangıç tohumu (seed) üzerinden Collatz dizisi oluşturarak rastgelelik sağlar.
     """
     
     def __init__(self, seed=None):
@@ -23,123 +23,136 @@ class SecureRandomGenerator:
         """
         if seed is None:
             seed = self._generate_entropy()
-        self.seed = seed
+            
+        # Seed'i integer'a çevir ve başlangıç state'i olarak ayarla
+        if isinstance(seed, str):
+            # String ise hashleyip int'e çevirelim ki dağılım iyi olsun
+            seed_hash = hashlib.sha256(seed.encode()).digest()
+            self.state = int.from_bytes(seed_hash, 'big')
+        elif isinstance(seed, (int, float)):
+            self.state = int(seed)
+        else:
+            self.state = int(time.time_ns())
+            
+        # 0 veya negatif seedleri pozitif yap
+        if self.state <= 0:
+            self.state = abs(self.state) + 1
+            
+        self.seed = self.state
         self.counter = 0
-        self.state = hashlib.sha256(str(seed).encode()).digest()
     
     def _generate_entropy(self):
         """
-        Sistem entropisinden seed oluşturur.
+        Sistem entropisinden başlangıç değeri oluşturur.
         """
-        # Zaman tabanlı entropi
-        time_entropy = str(time.time_ns())
+        # Zaman tabanlı entropi (nanosaniye)
+        t = time.time_ns()
+        # Process ID
+        pid = os.getpid()
+        # Sistem random bytes
+        rnd = int.from_bytes(os.urandom(8), 'big')
         
-        # Process ID entropisi
-        pid_entropy = str(os.getpid())
-        
-        # Sistem rastgele baytları
-        random_bytes = os.urandom(16)
-        random_entropy = random_bytes.hex()
-        
-        # Hepsini birleştir
-        combined = f"{time_entropy}{pid_entropy}{random_entropy}"
-        
-        return combined
+        # Basit bir birleştirme
+        return t + pid + rnd
     
-    def _next_hash(self):
+    def _collatz_transform(self, x):
         """
-        Bir sonraki hash değerini üretir.
-        Counter ve state'i kullanarak yeni bir hash oluşturur.
+        Collatz dönüşüm fonksiyonu:
+        x çift ise -> x / 2
+        x tek ise -> 3x + 1
         """
-        # State ve counter'ı birleştir
-        data = self.state + str(self.counter).encode() + str(time.time_ns()).encode()
+        if x % 2 == 0:
+            return x // 2
+        else:
+            return 3 * x + 1
+
+    def g_function(self, x):
+        """
+        G Fonksiyonu: "Anahtar Dizisi" üreticisi.
+        Matematiksel formülasyonun sonucundan (x) bizim kullanacağımız
+        dönüşüm ile çıktı (bit/değer) üretir.
         
-        # Yeni hash hesapla
-        new_hash = hashlib.sha256(data).digest()
-        
-        # State'i güncelle
-        self.state = hashlib.sha256(self.state + new_hash).digest()
-        
-        # Counter'ı artır
+        Örnek G(x) = x mod 2
+        """
+        return x % 2
+
+    def _step(self):
+        """
+        Bir adım ilerler ve G fonksiyonu ile bir bit üretir.
+        """
+        # 1. Collatz Dönüşümü (İki farklı yapıya çevirme)
+        self.state = self._collatz_transform(self.state)
+            
+        # 2. G Fonksiyonu ile Anahtar Üretimi
+        bit = self.g_function(self.state)
+            
+        # 4-2-1 döngüsüne girersek (veya 1'e ulaşırsak) state'i karıştır
+        if self.state <= 4:
+            # Yeni entropi enjekte et
+            self.state = self.state + int(time.time_ns()) + self.counter + 1
+            
         self.counter += 1
-        
-        return new_hash
+        return bit
+
+    def _next_bits(self, n_bits=32):
+        """
+        n_bits uzunluğunda rastgele bit dizisinden oluşan bir tamsayı döner.
+        """
+        result = 0
+        for _ in range(n_bits):
+            bit = self._step()
+            # Bitleri kaydır ve ekle
+            result = (result << 1) | bit
+            
+            # Ekstra karıştırma: Her adımda değil ama arada bir state'i modifiye et
+            # Bu, Collatz dizisinin çok öngörülebilir olmasını engeller
+            if self.state > 10**20: # Sayı çok büyürse küçült
+                self.state = self.state % (2**64) + 1
+                
+        return result
     
     def next_int(self, min_val=0, max_val=100):
         """
         Belirtilen aralıkta bir rastgele tamsayı üretir.
-        
-        Args:
-            min_val: Minimum değer (dahil)
-            max_val: Maksimum değer (dahil)
-            
-        Returns:
-            min_val ile max_val arasında rastgele bir tamsayı
         """
         if min_val > max_val:
             raise ValueError("min_val max_val'den büyük olamaz")
         
         range_size = max_val - min_val + 1
         
-        # Hash'ten integer değer çıkar
-        hash_bytes = self._next_hash()
+        # 32 bitlik rastgele sayı üret
+        raw_val = self._next_bits(32)
         
-        # İlk 8 byte'ı integer'a çevir
-        hash_int = int.from_bytes(hash_bytes[:8], byteorder='big')
-        
-        # Aralığa uyarla
-        result = min_val + (hash_int % range_size)
-        
-        return result
+        return min_val + (raw_val % range_size)
     
     def next_float(self):
         """
         0.0 ile 1.0 arasında rastgele bir ondalıklı sayı üretir.
-        
-        Returns:
-            0.0 ile 1.0 arasında rastgele bir float
         """
-        hash_bytes = self._next_hash()
+        # 64 bit hassasiyet için iki tane 32 bit üretip birleştirebiliriz
+        # yada direkt 53 bit üretip (double precision mantis) bölebiliriz.
+        # Basitçe 32 bit yeterli olabilir test için.
         
-        # İlk 8 byte'ı kullan
-        hash_int = int.from_bytes(hash_bytes[:8], byteorder='big')
-        
-        # 0-1 aralığına normalize et
-        max_int = 2 ** 64 - 1
-        result = hash_int / max_int
-        
-        return result
+        raw_val = self._next_bits(32)
+        # 32 bit max değerine böl
+        return raw_val / (2**32 - 1)
     
     def next_bytes(self, n):
         """
         Belirtilen uzunlukta rastgele bayt dizisi üretir.
-        
-        Args:
-            n: Üretilecek bayt sayısı
-            
-        Returns:
-            n uzunluğunda rastgele bayt dizisi
         """
-        result = b''
-        while len(result) < n:
-            hash_bytes = self._next_hash()
-            result += hash_bytes
-        
-        return result[:n]
+        result = bytearray()
+        # Her byte için 8 bit üret
+        for _ in range(n):
+            byte_val = self._next_bits(8)
+            result.append(byte_val)
+        return bytes(result)
     
     def reseed(self, new_seed=None):
         """
         Generator'ı yeni bir seed ile yeniden başlatır.
-        
-        Args:
-            new_seed: Yeni seed değeri. Verilmezse yeni entropi üretilir.
         """
-        if new_seed is None:
-            new_seed = self._generate_entropy()
-        
-        self.seed = new_seed
-        self.counter = 0
-        self.state = hashlib.sha256(str(new_seed).encode()).digest()
+        self.__init__(new_seed)
 
 
 def test_generator():
